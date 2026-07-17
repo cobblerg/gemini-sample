@@ -1,0 +1,344 @@
+/**
+ * v4 Final: 교과세특 글자제한 생성 및 통합 관리 시스템 (전체 코드)
+ * * [설정] callGemini 함수 내 apiKey 변수에 본인의 API 키를 입력하세요.
+ * * [시트 데이터 구조]
+ * - A~C: 반, 번호, 이름
+ * - D~AC: 학생 파일에서 읽어온 원본 데이터 (기능 1)
+ * - AD~AH: 항목별 평가 문장 (기능 2)
+ * - AI(35): 원본 세특 (기능 3)
+ * - AJ(36): 원본 바이트
+ * - AK(37): 제한 바이트 (사용자 입력)
+ * - AL(38): 결과 바이트
+ * - AM(39): 글자제한 적용 세특 (기능 4)
+ */
+
+function onOpen() {
+  const ui = SpreadsheetApp.getUi();
+  const menu = ui.createMenu('수행평가');
+  
+  const subMenuRead = ui.createMenu('데이터 읽어오기');
+  for (let i = 1; i <= 8; i++) subMenuRead.addItem(i + '반 데이터 읽기', 'triggerProcess' + i);
+  
+  const subMenuEval = ui.createMenu('항목별 평가');
+  for (let i = 1; i <= 8; i++) subMenuEval.addItem(i + '반 항목별 평가 생성', 'triggerEval' + i);
+
+  const subMenuSeTeuk = ui.createMenu('교과세특 생성');
+  for (let i = 1; i <= 8; i++) subMenuSeTeuk.addItem(i + '반 교과세특 생성', 'triggerSeTeuk' + i);
+
+  const subMenuSeTeukLimit = ui.createMenu('교과세특 글자제한 생성');
+  for (let i = 1; i <= 8; i++) subMenuSeTeukLimit.addItem(i + '반 교과세특 글자제한 생성', 'triggerSeTeukLimit' + i);
+  
+  menu.addSubMenu(subMenuRead);
+  menu.addSubMenu(subMenuEval);
+  menu.addSubMenu(subMenuSeTeuk);
+  menu.addSubMenu(subMenuSeTeukLimit);
+  menu.addToUi();
+}
+
+/** 메뉴 트리거 함수들 **/
+function triggerProcess1() { openDialog('Read', 1); }
+function triggerProcess2() { openDialog('Read', 2); }
+function triggerProcess3() { openDialog('Read', 3); }
+function triggerProcess4() { openDialog('Read', 4); }
+function triggerProcess5() { openDialog('Read', 5); }
+function triggerProcess6() { openDialog('Read', 6); }
+function triggerProcess7() { openDialog('Read', 7); }
+function triggerProcess8() { openDialog('Read', 8); }
+
+function triggerEval1() { openDialog('Eval', 1); }
+function triggerEval2() { openDialog('Eval', 2); }
+function triggerEval3() { openDialog('Eval', 3); }
+function triggerEval4() { openDialog('Eval', 4); }
+function triggerEval5() { openDialog('Eval', 5); }
+function triggerEval6() { openDialog('Eval', 6); }
+function triggerEval7() { openDialog('Eval', 7); }
+function triggerEval8() { openDialog('Eval', 8); }
+
+function triggerSeTeuk1() { openDialog('SeTeuk', 1); }
+function triggerSeTeuk2() { openDialog('SeTeuk', 2); }
+function triggerSeTeuk3() { openDialog('SeTeuk', 3); }
+function triggerSeTeuk4() { openDialog('SeTeuk', 4); }
+function triggerSeTeuk5() { openDialog('SeTeuk', 5); }
+function triggerSeTeuk6() { openDialog('SeTeuk', 6); }
+function triggerSeTeuk7() { openDialog('SeTeuk', 7); }
+function triggerSeTeuk8() { openDialog('SeTeuk', 8); }
+
+function triggerSeTeukLimit1() { openDialog('SeTeukLimit', 1); }
+function triggerSeTeukLimit2() { openDialog('SeTeukLimit', 2); }
+function triggerSeTeukLimit3() { openDialog('SeTeukLimit', 3); }
+function triggerSeTeukLimit4() { openDialog('SeTeukLimit', 4); }
+function triggerSeTeukLimit5() { openDialog('SeTeukLimit', 5); }
+function triggerSeTeukLimit6() { openDialog('SeTeukLimit', 6); }
+function triggerSeTeukLimit7() { openDialog('SeTeukLimit', 7); }
+function triggerSeTeukLimit8() { openDialog('SeTeukLimit', 8); }
+
+function openDialog(type, classNum) {
+  const template = HtmlService.createTemplateFromFile('Dialog');
+  template.classNum = classNum;
+  template.type = type;
+  
+  let title = "";
+  if (type === 'Read') title = classNum + '반 파일 수집';
+  else if (type === 'Eval') title = classNum + '반 항목 평가';
+  else if (type === 'SeTeuk') title = classNum + '반 AI 세특 (v3)';
+  else title = classNum + '반 글자제한 세특 (v4)';
+
+  const htmlOutput = template.evaluate()
+      .setWidth(450)
+      .setHeight(420)
+      .setSandboxMode(HtmlService.SandboxMode.IFRAME);
+  
+  SpreadsheetApp.getUi().showModalDialog(htmlOutput, title);
+}
+
+/** 유틸리티: 값 정리 및 용어 대체 **/
+function clean(val) {
+  if (val === null || val === undefined) return "";
+  let str = val.toString().trim();
+  // SDGs 번호 제거 (예: 05_)
+  str = str.replace(/^\d+_/, "");
+  // 용어 순화
+  str = str.replace(/마이크로비트|Microbit/gi, "피지컬 보드");
+  str = str.replace(/SPIKE|스파이크/gi, "로봇");
+  str = str.replace(/KOSIS/gi, "국가통계포털");
+  return (str === "미제출" || str === "없음" || str === "") ? "" : str;
+}
+
+/** 바이트 수 계산 (NEIS 방식: 한글 3바이트, 공백/영문 1바이트) **/
+function getByteLength(s) {
+  if (!s) return 0;
+  let b = 0;
+  for (let i = 0; i < s.length; i++) {
+    let c = s.charCodeAt(i);
+    b += (c > 128) ? 3 : 1; 
+  }
+  return b;
+}
+
+function getTargetRows(classNum) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const dataSheet = ss.getSheetByName('data');
+  if (!dataSheet) return [];
+  const values = dataSheet.getRange(1, 1, dataSheet.getLastRow(), 1).getValues();
+  const rows = [];
+  for (let i = 1; i < values.length; i++) {
+    if (values[i][0].toString() === classNum.toString()) rows.push(i + 1);
+  }
+  return rows;
+}
+
+/** * [기능 1] 학생 개별 파일 읽어오기
+ * directory 시트에서 폴더 ID를 가져와 해당 폴더의 학생 파일을 읽어 data 시트 D~AC열에 기록
+ */
+function processClassData(classNum) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const dataSheet = ss.getSheetByName('data');
+  const dirSheet = ss.getSheetByName('directory');
+  
+  const folderId = dirSheet.getRange(Number(classNum) + 1, 2).getValue().toString().trim();
+  if (!folderId) throw new Error("폴더 ID가 없습니다.");
+
+  const folder = DriveApp.getFolderById(folderId);
+  const files = folder.getFiles();
+  const dataValues = dataSheet.getRange(1, 1, dataSheet.getLastRow(), 2).getValues(); // A, B열만 확인
+  let count = 0;
+
+  while (files.hasNext()) {
+    const file = files.next();
+    const fileName = file.getName();
+    const studentId = fileName.substring(0, 4);
+
+    for (let i = 0; i < dataValues.length; i++) {
+      if (dataValues[i][1] && dataValues[i][1].toString().trim() === studentId) {
+        try {
+          const studentSs = SpreadsheetApp.open(file);
+          const studentSheet = studentSs.getSheetByName('시트1');
+          if (studentSheet) {
+            // C3(index 0) ~ C28(index 25) -> D열(4) ~ AC열(29)
+            for (let k = 0; k < 26; k++) {
+              let val = studentSheet.getRange('C' + (k + 3)).getValue();
+              if (val !== null && typeof val === 'object') val = "[이미지 포함]";
+              dataSheet.getRange(i + 1, k + 4).setValue(val);
+            }
+            count++;
+          }
+        } catch (e) {}
+        break;
+      }
+    }
+  }
+  return { success: true, count: count };
+}
+
+/** * [기능 2] 항목별 평가 문장 생성
+ * D~AC열의 원본 데이터를 조합하여 AD~AH열에 요약 문장 생성
+ */
+function processSingleEvaluation(rowIdx) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const dataSheet = ss.getSheetByName('data');
+  // A~AC열 데이터 가져오기 (34번째 열 AH 작성을 위해 필요하지만 원본은 29열까지)
+  const row = dataSheet.getRange(rowIdx, 1, 1, 29).getValues()[0]; 
+
+  // 1. AD열: 데이터 시각화 (F, G, H, I열) - index: 5,6,7,8
+  const f = clean(row[5]), g = clean(row[6]), h = clean(row[7]), iv = clean(row[8]);
+  let ad = (f||g||h||iv) ? `${f} 해결을 위해 '${g.includes("국가통계포털")?"국가통계포털":g}'의 ${h} 데이터를 활용하여 ${iv} 의미를 도출함.` : "미제출";
+  dataSheet.getRange(rowIdx, 30).setValue(ad);
+
+  // 2. AE열: 로봇 (J~N열) - index: 9~13
+  const j = clean(row[9]), k = clean(row[10]), l = clean(row[11]), m = clean(row[12]), n = clean(row[13]);
+  let ae = (j||k||l||m||n) ? `'${j}' 분야의 ${k} 문제를 해결하기 위해 로봇의 ${l} 방법으로 문제를 해결하는 ${(!m && !n) ? "계획함." : "프로그램을 작성함."}` : "미제출";
+  dataSheet.getRange(rowIdx, 31).setValue(ae);
+
+  // 3. AF열: AI (O~S열) - index: 14~18
+  let o = clean(row[14]).replace(/미제출,?\s*/g, "").trim();
+  const p = clean(row[15]), q = clean(row[16]), r = clean(row[17]), s = clean(row[18]);
+  let af = (o||p||q||r||s) ? `'${o}' 분야의 ${p} 문제를 해결하기 위해 인공지능의 ${q} 방법으로 문제를 해결하는 ${(!r && !s) ? "계획함." : "프로그램을 작성함."}` : "미제출";
+  dataSheet.getRange(rowIdx, 32).setValue(af);
+
+  // 4. AG열: 피지컬 (V, Z, AA, AB열) - index: 21, 25, 26, 27
+  const v = clean(row[21]), z = clean(row[25]), aa = clean(row[26]), ab = clean(row[27]);
+  let ag = (v||z||aa||ab) ? `'${v}' 분야의 ${z} 문제를 해결하기 위해 피지컬 보드를 활용하여 ${aa} 방법으로 ${ab}처럼 ${(!aa && !ab) ? "계획함." : "작동하도록 함."}` : "미제출";
+  dataSheet.getRange(rowIdx, 33).setValue(ag);
+
+  // 5. AH열: 직업 및 학습 (D, E, T, U열) - index: 3, 4, 19, 20
+  const d = clean(row[3]), e = clean(row[4]), t = clean(row[19]), u = clean(row[20]);
+  let ahJob = (d || e) ? `${e} 능력을 갖는 '${d}'를 미래 직업으로 구상해 보았으며, ` : "";
+  let studySet = new Set();
+  (t + "," + u).split(",").forEach(item => {
+    let txt = item.trim();
+    if (!txt || txt === "없음") return;
+    if (txt.includes("마인크래프트") || txt.includes("헬로빗")) studySet.add("코딩학습");
+    else if (txt.includes("AI 펭카")) studySet.add("인공지능 학습");
+    else if (txt.includes("체셔")) studySet.add("사고력 학습");
+    else studySet.add(txt);
+  });
+  let studyList = Array.from(studySet).join("과 ");
+  let ahStudy = studyList ? `${studyList}을 자기주도적으로 학습하였음.` : "";
+  let ahFinal = (ahJob + ahStudy).trim();
+  if (ahFinal.endsWith(",")) ahFinal = ahFinal.slice(0, -1) + " 과정을 수행함.";
+  dataSheet.getRange(rowIdx, 34).setValue(ahFinal || "미제출");
+
+  return true;
+}
+
+/** * [기능 3] AI 교과세특 생성 (v3)
+ * AD~AH열의 내용을 바탕으로 AI열(35)에 세특 생성
+ */
+function processSingleSeTeuk(rowIdx) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const dataSheet = ss.getSheetByName('data');
+  const row = dataSheet.getRange(rowIdx, 1, 1, 34).getValues()[0];
+
+  const ac = clean(row[28]); // 소감
+  const ad = clean(row[29]), ae = clean(row[30]), af = clean(row[31]), ag = clean(row[32]), ah = clean(row[33]);
+
+  if (ad === "미제출" && ae === "미제출" && af === "미제출" && ag === "미제출") {
+    dataSheet.getRange(rowIdx, 35).setValue("미제출");
+    dataSheet.getRange(rowIdx, 36).setValue(0);
+    return false;
+  }
+
+  const prompt = `[데이터] 1.데이터분석: ${ad} 2.로봇: ${ae} 3.AI: ${af} 4.피지컬: ${ag} 5.직업: ${ah} 6.소감: ${ac} [가이드라인] 정보교사로서 객관적 문어체(~함). 200~300자. 줄바꿈 금지.`;
+  const result = callGemini(prompt, "학교생활기록부 교과세특 작성 전문가");
+  
+  dataSheet.getRange(rowIdx, 35).setValue(result);
+  dataSheet.getRange(rowIdx, 36).setValue(getByteLength(result)); // AJ열
+  return true;
+}
+
+/** * [기능 4] 글자제한 AI 교과세특 요약 (v4)
+ * AI열의 내용을 AK열의 바이트 제한에 맞춰 AM열에 요약
+ */
+function processSingleSeTeukLimit(rowIdx) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const dataSheet = ss.getSheetByName('data');
+  // AI(35), AJ(36), AK(37) 열을 포함하여 데이터 가져오기
+  const rowData = dataSheet.getRange(rowIdx, 1, 1, 39).getValues()[0];
+
+  const originalSeTeuk = rowData[34]; // AI열 (35번째)
+  const limitBytes = Number(rowData[36]); // AK열 (37번째)
+
+  // 원본 바이트 수 AJ열 업데이트 (혹시 모르니 재계산)
+  dataSheet.getRange(rowIdx, 36).setValue(getByteLength(originalSeTeuk));
+
+  if (!originalSeTeuk || !limitBytes || limitBytes <= 0) {
+     if (originalSeTeuk === "미제출") dataSheet.getRange(rowIdx, 39).setValue("미제출");
+     return false;
+  }
+
+  const systemInstruction = `너는 대한민국 중학교의 유능한 정보 교사이며 학교생활기록부 기재 요령의 달인이다.`;
+  const userPrompt = `
+[입력 자료]
+원본 세부능력 및 특기사항: ${originalSeTeuk}
+
+[작성 가이드라인 - 절대 엄수]
+1. 분량 제한: 최종 결과물은 공백 포함 **${limitBytes} 바이트**를 절대로 초과해서는 안 됨. (현재 원본: ${getByteLength(originalSeTeuk)} 바이트)
+2. 요약 전략: 분량 축소가 필요할 경우, 1순위로 '학생 소감'을 삭제하고, 2순위로 '자기주도적 수행 내용'을 축약하여 핵심 활동 위주로 남길 것.
+3. 객관적 평가: '~함.', '~임.'과 같은 개조식 문어체 사용. 3인칭 주어(학생은, 위 학생은) 생략.
+4. 용어 순화 및 금지:
+   - '마이크로비트', 'Microbit' -> '피지컬 보드'
+   - 'SPIKE', '스파이크' -> '로봇'
+   - 'KOSIS' -> '국가통계포털'
+   - SDGs 분야 번호 및 명칭 금지.
+5. 형식: 문단 간 빈 줄 없이 하나의 텍스트 블록으로 작성.
+  `;
+
+  try {
+    const resultText = callGemini(userPrompt, systemInstruction);
+    const finalBytes = getByteLength(resultText);
+    
+    const outputCell = dataSheet.getRange(rowIdx, 39); // AM열
+    const byteCell = dataSheet.getRange(rowIdx, 38);   // AL열
+    
+    outputCell.setValue(resultText);
+    byteCell.setValue(finalBytes);
+    
+    // 바이트 초과 시 빨간색 표시
+    if (finalBytes > limitBytes) {
+      byteCell.setBackground("red").setFontColor("white");
+    } else {
+      byteCell.setBackground(null).setFontColor(null);
+    }
+    return true;
+  } catch (e) {
+    dataSheet.getRange(rowIdx, 39).setValue("오류: " + e.message);
+    return false;
+  }
+}
+
+/** Gemini API 호출 **/
+function callGemini(prompt, systemInstruction) {
+  const apiKey = "AIzaSyBuy25yPMyWKFs70_99yweLuBLyijjMyjY"; // <--- 여기에 본인의 API 키를 입력하세요.
+  if (!apiKey) throw new Error("API Key가 설정되지 않았습니다.");
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+  const payload = {
+    contents: [{ parts: [{ text: prompt }] }],
+    systemInstruction: { parts: [{ text: systemInstruction }] }
+  };
+
+  const options = {
+    method: "post", contentType: "application/json",
+    payload: JSON.stringify(payload), muteHttpExceptions: true
+  };
+
+  let response;
+  let retries = 0;
+  const maxRetries = 5;
+
+  while (retries <= maxRetries) {
+    try {
+      response = UrlFetchApp.fetch(url, options);
+      const resJson = JSON.parse(response.getContentText());
+      if (response.getResponseCode() === 200) {
+        return resJson.candidates[0].content.parts[0].text.trim();
+      } else {
+        throw new Error(resJson.error ? resJson.error.message : "API 에러");
+      }
+    } catch (e) {
+      if (retries === maxRetries) throw e;
+    }
+    Utilities.sleep(Math.pow(2, retries) * 1000);
+    retries++;
+  }
+}
